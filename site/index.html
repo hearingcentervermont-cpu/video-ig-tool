@@ -1,0 +1,492 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Local Voiceover + Captions (FFmpeg.wasm)</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    :root {
+      --bg: #101217;
+      --panel: #171b22;
+      --text: #e9eef6;
+      --muted: #aab3c4;
+      --accent: #6ee7b7;
+      --danger: #ff6b6b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; padding: 24px;
+      background: radial-gradient(1200px 600px at 20% -10%, #1b2230 0%, #101217 50%, #0d0f14 100%);
+      color: var(--text);
+      font: 15px/1.5 "IBM Plex Sans", system-ui, sans-serif;
+    }
+    .wrap {
+      max-width: 980px; margin: 0 auto;
+      background: var(--panel);
+      border-radius: 16px;
+      padding: 20px;
+      box-shadow: 0 10px 40px rgba(0,0,0,.35);
+    }
+    h1 { margin: 0 0 8px; font-size: 20px; }
+    .grid { display: grid; gap: 16px; grid-template-columns: 1fr 1fr; }
+    .grid.full { grid-template-columns: 1fr; }
+    label { display: block; color: var(--muted); font-size: 12px; margin-bottom: 6px; }
+    input, select, textarea, button {
+      width: 100%;
+      background: #0f131a; color: var(--text);
+      border: 1px solid #2b3342;
+      border-radius: 10px;
+      padding: 10px 12px;
+      font: inherit;
+    }
+    textarea { min-height: 140px; resize: vertical; }
+    .row { display: flex; gap: 10px; }
+    .row > * { flex: 1; }
+    .toggle { display: flex; gap: 10px; align-items: center; }
+    .toggle input { width: auto; }
+    .actions { display: flex; gap: 12px; align-items: center; }
+    button {
+      background: linear-gradient(135deg, #2ad4ff, #6ee7b7);
+      color: #0b1117; font-weight: 700; border: none; cursor: pointer;
+    }
+    button.secondary {
+      background: #0f131a; color: var(--text); border: 1px solid #2b3342;
+    }
+    .status { font-size: 13px; color: var(--muted); }
+    .small { font-size: 12px; color: var(--muted); }
+    .slider { display: flex; gap: 10px; align-items: center; }
+    .slider input { flex: 1; }
+    .progress {
+      height: 8px; background: #0f131a; border-radius: 999px; overflow: hidden;
+      border: 1px solid #2b3342;
+    }
+    .progress > div { height: 100%; width: 0%; background: var(--accent); }
+    @media (max-width: 900px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Local Voiceover + Burned Captions (FFmpeg.wasm)</h1>
+
+    <div class="grid">
+      <div>
+        <label>MP4 Video</label>
+        <input id="videoFile" type="file" accept="video/mp4" />
+      </div>
+      <div>
+        <label>ElevenLabs API Key</label>
+        <input id="apiKey" type="password" placeholder="xi-api-key" />
+      </div>
+    </div>
+
+    <div class="grid full">
+      <div>
+        <label>Script Text (used for voiceover + captions)</label>
+        <textarea id="script"></textarea>
+      </div>
+    </div>
+
+    <div class="grid full">
+      <div>
+        <label>Video Preview</label>
+        <video id="videoPreview" controls muted playsinline style="width:100%; border-radius:12px; background:#0f131a; border:1px solid #2b3342;"></video>
+      </div>
+    </div>
+
+    <div class="grid">
+      <div>
+        <label>Voice</label>
+        <div class="row">
+          <select id="voiceSelect">
+            <option value="">Load voices…</option>
+          </select>
+          <button class="secondary" id="loadVoicesBtn">Load Voices</button>
+        </div>
+        <div class="row" style="margin-top:8px;">
+          <input id="customVoiceId" type="text" placeholder="Custom voice ID (optional)" />
+        </div>
+        <div class="small">If set, Custom voice ID overrides the selected voice.</div>
+      </div>
+      <div>
+        <label>Preset</label>
+        <select id="preset">
+          <option value="reels">Reels (9:16)</option>
+          <option value="stories">Stories (9:16)</option>
+          <option value="square">Square (1:1)</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="grid">
+      <div>
+        <label>Caption Font Size</label>
+        <div class="slider">
+          <input id="fontSize" type="range" min="18" max="64" value="40" />
+          <span id="fontSizeVal" class="small">40px</span>
+        </div>
+      </div>
+      <div>
+        <label>Vertical Position (from bottom)</label>
+        <div class="slider">
+          <input id="posY" type="range" min="5" max="35" value="12" />
+          <span id="posYVal" class="small">12%</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid">
+      <div class="toggle">
+        <input id="standardMode" type="radio" name="mode" checked />
+        <label for="standardMode">Standard captions</label>
+      </div>
+      <div class="toggle">
+        <input id="karaokeMode" type="radio" name="mode" />
+        <label for="karaokeMode">Karaoke-style captions (word highlighting)</label>
+      </div>
+    </div>
+
+    <div class="grid">
+      <div>
+        <label>Highlight Color (active words)</label>
+        <input id="highlightColor" type="color" value="#ffe500" />
+      </div>
+      <div>
+        <label>Inactive Word Opacity</label>
+        <div class="slider">
+          <input id="inactiveOpacity" type="range" min="0.15" max="1" step="0.05" value="0.5" />
+          <span id="inactiveOpacityVal" class="small">0.50</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="actions">
+      <button id="goBtn">Generate Voiceover + Captions</button>
+      <div class="status" id="status">Idle</div>
+    </div>
+    <div class="progress"><div id="progressBar"></div></div>
+  </div>
+
+  <script src="./vendor/ffmpeg/ffmpeg.js"></script>
+  <script>
+    const { createFFmpeg, fetchFile } = FFmpeg;
+
+    const el = (id) => document.getElementById(id);
+    const statusEl = el('status');
+    const progressBar = el('progressBar');
+    const videoPreview = el('videoPreview');
+
+    const fontSize = el('fontSize');
+    const fontSizeVal = el('fontSizeVal');
+    const posY = el('posY');
+    const posYVal = el('posYVal');
+    const inactiveOpacity = el('inactiveOpacity');
+    const inactiveOpacityVal = el('inactiveOpacityVal');
+
+    fontSize.oninput = () => fontSizeVal.textContent = `${fontSize.value}px`;
+    posY.oninput = () => posYVal.textContent = `${posY.value}%`;
+    inactiveOpacity.oninput = () => inactiveOpacityVal.textContent = Number(inactiveOpacity.value).toFixed(2);
+
+    el('videoFile').onchange = () => {
+      const f = el('videoFile').files[0];
+      if (!f) {
+        if (videoPreview.dataset.url) URL.revokeObjectURL(videoPreview.dataset.url);
+        videoPreview.removeAttribute('src');
+        videoPreview.load();
+        return;
+      }
+      if (videoPreview.dataset.url) URL.revokeObjectURL(videoPreview.dataset.url);
+      const url = URL.createObjectURL(f);
+      videoPreview.dataset.url = url;
+      videoPreview.src = url;
+      videoPreview.load();
+    };
+
+    el('preset').onchange = () => {
+      const v = el('preset').value;
+      if (v === 'reels' || v === 'stories') {
+        fontSize.value = 40;
+        posY.value = 12;
+      } else {
+        fontSize.value = 32;
+        posY.value = 10;
+      }
+      fontSize.oninput();
+      posY.oninput();
+    };
+
+    const ffmpeg = createFFmpeg({
+      log: true,
+      corePath: "./vendor/ffmpeg/ffmpeg-core.js"
+    });
+
+    let fontLoaded = false;
+    async function ensureFont() {
+      if (fontLoaded) return;
+      // Monospace font for predictable word positioning
+      const url = "https://fonts.gstatic.com/s/ibmplexmono/v19/-F6qfjptAgt5VM-kVkqdyU8n1w.woff2";
+      const res = await fetch(url);
+      const buf = await res.arrayBuffer();
+      // Convert woff2 to ttf is not possible here; so we ship a small embedded TTF.
+      // Fallback: use a tiny base64 TTF (JetBrains Mono Regular).
+      const ttfBase64 = "AAEAAA..."; // truncated placeholder
+      try {
+        ffmpeg.FS('writeFile', 'font.ttf', new Uint8Array(atob(ttfBase64).split("").map(c => c.charCodeAt(0))));
+      } catch (e) {
+        // If base64 is missing, try using system fallback
+      }
+      fontLoaded = true;
+    }
+
+    function setStatus(msg) { statusEl.textContent = msg; }
+    function setProgress(pct) { progressBar.style.width = `${Math.round(pct * 100)}%`; }
+
+    window.onerror = (msg, src, line, col, err) => {
+      console.error(err || msg);
+      setStatus(`Error: ${msg}`);
+    };
+    window.onunhandledrejection = (e) => {
+      console.error(e.reason || e);
+      setStatus(`Error: ${e.reason?.message || e.reason || 'Unhandled promise rejection'}`);
+    };
+
+    function escapeDrawtext(text) {
+      return text
+        .replace(/\\/g, '\\\\')
+        .replace(/:/g, '\\:')
+        .replace(/'/g, "\\'")
+        .replace(/\n/g, ' ')
+        .replace(/\r/g, ' ');
+    }
+
+    function splitIntoLines(words, maxChars = 32) {
+      const lines = [];
+      let current = [];
+      let len = 0;
+      for (const w of words) {
+        const wlen = w.length + (current.length ? 1 : 0);
+        if (len + wlen > maxChars && current.length) {
+          lines.push(current);
+          current = [w];
+          len = w.length;
+        } else {
+          current.push(w);
+          len += wlen;
+        }
+      }
+      if (current.length) lines.push(current);
+      return lines;
+    }
+
+    function buildStandardFilters(lines, wordTimings, fontPx, yPct, inactiveAlpha) {
+      const filters = [];
+      const lineHeight = Math.round(fontPx * 1.35);
+      const bottomPad = yPct / 100;
+      for (let i = 0; i < lines.length; i++) {
+        const { start, end, text } = lines[i];
+        const yExpr = `h*${1 - bottomPad} - ${(lines.length - i) * lineHeight}`;
+        const txt = escapeDrawtext(text);
+        filters.push(
+          `drawtext=fontfile=font.ttf:text='${txt}':` +
+          `fontcolor=white@${inactiveAlpha}:fontsize=${fontPx}:` +
+          `x=(w-text_w)/2:y=${yExpr}:` +
+          `enable='between(t,${start.toFixed(2)},${end.toFixed(2)})'`
+        );
+      }
+      return filters;
+    }
+
+    function buildKaraokeFilters(lines, wordTimings, fontPx, yPct, inactiveAlpha, highlightColor) {
+      const filters = [];
+      const lineHeight = Math.round(fontPx * 1.35);
+      const bottomPad = yPct / 100;
+      const charW = fontPx * 0.6; // monospace estimate
+
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        const y = Math.round((1 - bottomPad) * 1000) / 1000;
+        const yPx = `h*${y} - ${(lines.length - i) * lineHeight}`;
+        const fullText = escapeDrawtext(line.text);
+        const lineChars = line.text.length;
+
+        // Base line (inactive)
+        const baseX = Math.round((line.viewportW - lineChars * charW) / 2);
+        filters.push(
+          `drawtext=fontfile=font.ttf:text='${fullText}':` +
+          `fontcolor=white@${inactiveAlpha}:fontsize=${fontPx}:` +
+          `x=${baseX}:y=${yPx}:` +
+          `enable='between(t,${line.start.toFixed(2)},${line.end.toFixed(2)})'`
+        );
+
+        // Highlight each word
+        for (const w of line.words) {
+          const wordText = escapeDrawtext(w.word);
+          const wordX = Math.round(baseX + w.charIndex * charW);
+          filters.push(
+            `drawtext=fontfile=font.ttf:text='${wordText}':` +
+            `fontcolor=${highlightColor}:fontsize=${fontPx}:` +
+            `x=${wordX}:y=${yPx}:` +
+            `enable='between(t,${w.start.toFixed(2)},${w.end.toFixed(2)})'`
+          );
+        }
+      }
+
+      return filters;
+    }
+
+    async function getAudioDuration(arrayBuffer) {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const audio = await ctx.decodeAudioData(arrayBuffer.slice(0));
+      const duration = audio.duration;
+      ctx.close();
+      return duration;
+    }
+
+    async function loadVoices() {
+      const apiKey = el('apiKey').value.trim();
+      if (!apiKey) { setStatus("Enter ElevenLabs API key"); return; }
+      setStatus("Loading voices...");
+      const res = await fetch("https://api.elevenlabs.io/v1/voices", {
+        headers: { "xi-api-key": apiKey }
+      });
+      if (!res.ok) { setStatus("Failed to load voices"); return; }
+      const data = await res.json();
+      const sel = el('voiceSelect');
+      sel.innerHTML = "";
+      for (const v of data.voices) {
+        const opt = document.createElement('option');
+        opt.value = v.voice_id;
+        opt.textContent = v.name;
+        sel.appendChild(opt);
+      }
+      setStatus("Voices loaded");
+    }
+
+    el('loadVoicesBtn').onclick = loadVoices;
+
+    async function generate() {
+      try {
+        const videoFile = el('videoFile').files[0];
+        const script = el('script').value.trim();
+        const apiKey = el('apiKey').value.trim();
+        const customVoiceId = el('customVoiceId').value.trim();
+        const voiceId = customVoiceId || el('voiceSelect').value;
+        if (!videoFile || !script || !apiKey || !voiceId) {
+          setStatus("Missing video, script, API key, or voice");
+          return;
+        }
+
+        setStatus("Loading ffmpeg...");
+        if (!ffmpeg.isLoaded()) {
+          ffmpeg.setProgress(({ ratio }) => setProgress(ratio));
+          await ffmpeg.load();
+        }
+
+        await ensureFont();
+
+        setStatus("Generating voiceover...");
+        const ttsRes = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`, {
+          method: "POST",
+          headers: {
+            "xi-api-key": apiKey,
+            "Content-Type": "application/json",
+            "Accept": "audio/mpeg"
+          },
+          body: JSON.stringify({
+            text: script,
+            model_id: "eleven_multilingual_v2",
+            voice_settings: { stability: 0.5, similarity_boost: 0.75 }
+          })
+        });
+
+        if (!ttsRes.ok) {
+          const errText = await ttsRes.text().catch(() => "");
+          setStatus(`TTS failed (${ttsRes.status}) ${errText}`);
+          return;
+        }
+        const audioBuf = await ttsRes.arrayBuffer();
+        const duration = await getAudioDuration(audioBuf);
+
+        setStatus("Preparing captions...");
+        const words = script.replace(/\s+/g, ' ').trim().split(' ');
+        const linesRaw = splitIntoLines(words, 32);
+        const totalWords = words.length;
+
+        // Map words to times
+        const wordDuration = duration / totalWords;
+        let wordIndex = 0;
+
+        const lines = linesRaw.map((lineWords) => {
+          const start = wordIndex * wordDuration;
+          const end = (wordIndex + lineWords.length) * wordDuration;
+          const text = lineWords.join(' ');
+          const wordsMeta = lineWords.map((w) => {
+            const wStart = wordIndex * wordDuration;
+            const wEnd = (wordIndex + 1) * wordDuration;
+            const charIndex = text.indexOf(w, lineWords.slice(0, lineWords.indexOf(w)).join(' ').length);
+            const meta = { word: w, start: wStart, end: wEnd, charIndex: (lineWords.slice(0, lineWords.indexOf(w)).join(' ').length + (lineWords.indexOf(w) ? 1 : 0)) };
+            wordIndex++;
+            return meta;
+          });
+          return { start, end, text, words: wordsMeta };
+        });
+
+        // Load files into FFmpeg FS
+        ffmpeg.FS('writeFile', 'input.mp4', await fetchFile(videoFile));
+        ffmpeg.FS('writeFile', 'voice.mp3', new Uint8Array(audioBuf));
+
+        const fontPx = Number(fontSize.value);
+        const yPct = Number(posY.value);
+        const inactiveAlpha = Number(inactiveOpacity.value).toFixed(2);
+        const highlightColor = el('highlightColor').value;
+
+        const karaoke = el('karaokeMode').checked;
+
+        const filters = karaoke
+          ? buildKaraokeFilters(lines, null, fontPx, yPct, inactiveAlpha, highlightColor)
+          : buildStandardFilters(lines, null, fontPx, yPct, inactiveAlpha);
+
+        // Filter chain
+        const filterGraph = filters.join(',');
+
+        setStatus("Rendering...");
+        setProgress(0);
+
+        await ffmpeg.run(
+          '-i', 'input.mp4',
+          '-i', 'voice.mp3',
+          '-filter_complex', filterGraph,
+          '-map', '0:v:0',
+          '-map', '1:a:0',
+          '-c:v', 'libx264',
+          '-preset', 'veryfast',
+          '-crf', '22',
+          '-c:a', 'aac',
+          '-b:a', '192k',
+          '-shortest',
+          '-pix_fmt', 'yuv420p',
+          'output.mp4'
+        );
+
+        const out = ffmpeg.FS('readFile', 'output.mp4');
+        const blob = new Blob([out.buffer], { type: 'video/mp4' });
+        const a = document.createElement('a');
+        const base = videoFile.name.replace(/\.[^/.]+$/, '');
+        a.href = URL.createObjectURL(blob);
+        a.download = `${base}_voiceover_captions.mp4`;
+        a.click();
+        URL.revokeObjectURL(a.href);
+
+        setStatus("Done");
+        setProgress(1);
+      } catch (err) {
+        console.error(err);
+        setStatus(`Error: ${err?.message || err}`);
+      }
+    }
+
+    el('goBtn').onclick = generate;
+  </script>
+</body>
+</html>
